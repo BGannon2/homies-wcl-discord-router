@@ -156,3 +156,88 @@ def test_fetch_reports_truncates_graphql_message():
     with pytest.raises(RuntimeError) as exc:
         _call_fetch(_resp(200, {"errors": [{"message": "m" * 1000}]}))
     assert len(str(exc.value)) < 400
+
+
+# ---- _error_detail / diagnostic detail on non-2xx ----
+
+def _err_resp(status=401, body=None, headers=None, json_exc=None):
+    r = _resp(status, body)
+    r.headers = headers or {}
+    if json_exc:
+        r.json.side_effect = json_exc
+    r.text = f"RAW-{SENTINEL}"
+    return r
+
+
+def test_fetch_http_error_includes_json_error():
+    with pytest.raises(RuntimeError) as exc:
+        _call_fetch(_err_resp(401, {"error": "Unauthenticated."}))
+    assert "HTTP 401" in str(exc.value)
+    assert "Unauthenticated." in str(exc.value)
+
+
+def test_token_http_error_includes_json_error_description():
+    with patch("src.wcl.requests") as req:
+        req.RequestException = requests.RequestException
+        req.post.return_value = _err_resp(
+            401, {"error": "invalid_client", "error_description": "Bad client"}
+        )
+        with pytest.raises(RuntimeError) as exc:
+            wcl.get_token("cid-zz", "csecret-zz")
+    assert "invalid_client; Bad client" in str(exc.value)
+
+
+def test_error_detail_includes_www_authenticate():
+    r = _err_resp(401, {}, headers={"WWW-Authenticate": 'Bearer error="invalid_token"'})
+    assert wcl._error_detail(r) == ' (Bearer error="invalid_token")'
+
+
+def test_error_detail_redacts_secrets():
+    r = _err_resp(401, {"error": f"bad {SENTINEL} here"})
+    out = wcl._error_detail(r, (SENTINEL, ""))
+    assert SENTINEL not in out
+    assert "***" in out
+
+
+def test_http_error_redacts_sentinel_in_message():
+    with pytest.raises(RuntimeError) as exc:
+        _call_fetch(_err_resp(401, {"error": f"token {SENTINEL} expired"}))
+    assert SENTINEL not in str(exc.value)
+    assert "***" in str(exc.value)
+
+
+def test_error_detail_html_body_adds_nothing():
+    r = _err_resp(502, json_exc=ValueError("no json"))
+    assert wcl._error_detail(r) == ""
+    with pytest.raises(RuntimeError) as exc:
+        _call_fetch(r)
+    assert str(exc.value) == "WCL API request failed: HTTP 502"
+
+
+def test_error_detail_truncates_to_200():
+    r = _err_resp(401, {"error": "x" * 1000})
+    out = wcl._error_detail(r)
+    assert out == " (" + "x" * 200 + ")"
+
+
+def test_error_detail_ignores_non_string_values_and_other_keys():
+    r = _err_resp(401, {"error": {"a": 1}, "message": 5, "error_description": None, "other": "nope"})
+    assert wcl._error_detail(r) == ""
+
+
+def test_error_detail_collapses_whitespace():
+    r = _err_resp(401, {"message": "a\n\n b\t c"})
+    assert wcl._error_detail(r) == " (a b c)"
+
+
+def test_error_detail_non_dict_json_adds_nothing():
+    assert wcl._error_detail(_err_resp(401, ["error"])) == ""
+
+
+def test_error_detail_never_raises():
+    r = MagicMock()
+    r.json.side_effect = ValueError("boom")
+    r.headers = None
+    assert wcl._error_detail(r) == ""
+    r.json.side_effect = RuntimeError("weird")
+    assert wcl._error_detail(r) == ""
