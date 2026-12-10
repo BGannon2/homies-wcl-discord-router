@@ -25,6 +25,20 @@ query ($guildID: Int!, $limit: Int!) {
 """
 
 
+MAX_ERR = 200
+_BAD_SHAPE = "WCL response missing expected data"
+
+
+def _json_body(resp, what: str) -> dict:
+    try:
+        body = resp.json()
+    except ValueError:
+        raise RuntimeError(f"WCL {what} returned non-JSON response") from None
+    if not isinstance(body, dict):
+        raise RuntimeError(_BAD_SHAPE)
+    return body
+
+
 def get_token(client_id: str, client_secret: str) -> str:
     try:
         resp = requests.post(
@@ -37,8 +51,8 @@ def get_token(client_id: str, client_secret: str) -> str:
         raise RuntimeError(f"WCL token request failed: {type(exc).__name__}") from None
     if not resp.ok:
         raise RuntimeError(f"WCL token request failed: HTTP {resp.status_code}")
-    token = resp.json().get("access_token")
-    if not token:
+    token = _json_body(resp, "token request").get("access_token")
+    if not isinstance(token, str) or not token:
         raise RuntimeError("WCL token response had no access_token")
     return token
 
@@ -55,9 +69,17 @@ def fetch_reports(token: str, guild_id: int, limit: int = 25) -> list[dict]:
         raise RuntimeError(f"WCL API request failed: {type(exc).__name__}") from None
     if not resp.ok:
         raise RuntimeError(f"WCL API request failed: HTTP {resp.status_code}")
-    body = resp.json()
+    body = _json_body(resp, "API request")
     if body.get("errors"):
-        msgs = "; ".join(str(e.get("message")) for e in body["errors"])
-        raise RuntimeError(f"WCL GraphQL error: {msgs}")
-    reports = body["data"]["reportData"]["reports"]["data"]
+        errors = body["errors"] if isinstance(body["errors"], list) else []
+        msgs = "; ".join(
+            e["message"] for e in errors if isinstance(e, dict) and isinstance(e.get("message"), str)
+        )
+        raise RuntimeError(f"WCL GraphQL error: {msgs[:MAX_ERR]}")
+    try:
+        reports = body["data"]["reportData"]["reports"]["data"]
+    except (KeyError, TypeError):
+        raise RuntimeError(_BAD_SHAPE) from None
+    if not isinstance(reports, list) or not all(isinstance(r, dict) for r in reports):
+        raise RuntimeError(_BAD_SHAPE)
     return sorted(reports, key=lambda r: r.get("startTime") or 0, reverse=True)
