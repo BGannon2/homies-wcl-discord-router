@@ -1,0 +1,63 @@
+"""Warcraft Logs API client (OAuth client-credentials + GraphQL).
+
+Endpoints/query mirror scripts/probe.py and are unverified until the probe is run.
+Error messages never include the token or client secret.
+"""
+import requests
+
+TOKEN_URL = "https://forever.warcraftlogs.com/oauth/token"
+API_URL = "https://forever.warcraftlogs.com/api/v2/client"
+TIMEOUT = 30
+
+QUERY = """
+query ($guildID: Int!, $limit: Int!) {
+  reportData {
+    reports(guildID: $guildID, limit: $limit) {
+      data {
+        code title startTime endTime
+        owner { name }
+        zone { name }
+        guildTag { name }
+      }
+    }
+  }
+}
+"""
+
+
+def get_token(client_id: str, client_secret: str) -> str:
+    try:
+        resp = requests.post(
+            TOKEN_URL,
+            data={"grant_type": "client_credentials"},
+            auth=(client_id, client_secret),
+            timeout=TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError(f"WCL token request failed: {type(exc).__name__}") from None
+    if not resp.ok:
+        raise RuntimeError(f"WCL token request failed: HTTP {resp.status_code}")
+    token = resp.json().get("access_token")
+    if not token:
+        raise RuntimeError("WCL token response had no access_token")
+    return token
+
+
+def fetch_reports(token: str, guild_id: int, limit: int = 25) -> list[dict]:
+    try:
+        resp = requests.post(
+            API_URL,
+            json={"query": QUERY, "variables": {"guildID": int(guild_id), "limit": limit}},
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise RuntimeError(f"WCL API request failed: {type(exc).__name__}") from None
+    if not resp.ok:
+        raise RuntimeError(f"WCL API request failed: HTTP {resp.status_code}")
+    body = resp.json()
+    if body.get("errors"):
+        msgs = "; ".join(str(e.get("message")) for e in body["errors"])
+        raise RuntimeError(f"WCL GraphQL error: {msgs}")
+    reports = body["data"]["reportData"]["reports"]["data"]
+    return sorted(reports, key=lambda r: r.get("startTime") or 0, reverse=True)
