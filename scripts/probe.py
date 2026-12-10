@@ -1,31 +1,20 @@
 """Probe the Warcraft Logs API: list recent guild reports (code/title/guildTag only).
 
+Uses the same src.wcl client and config.yaml guild_id as the workflow.
+Run from the repo root:  python -m scripts.probe
+
 Requires WCL_CLIENT_ID and WCL_CLIENT_SECRET in the environment.
 Never prints secrets or tokens.
 """
 import os
 import sys
 
-import requests
+import yaml
 
-TOKEN_URL = "https://forever.warcraftlogs.com/oauth/token"
-API_URL = "https://forever.warcraftlogs.com/api/v2/client"
-GUILD_ID = 833961
+from src.wcl import fetch_reports, get_token
 
-QUERY = """
-query ($guildID: Int!) {
-  reportData {
-    reports(guildID: $guildID, limit: 10) {
-      data {
-        code title startTime endTime
-        owner { name }
-        zone { name }
-        guildTag { name }
-      }
-    }
-  }
-}
-"""
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LIMIT = 10
 
 
 def main() -> int:
@@ -35,39 +24,19 @@ def main() -> int:
         print("Set WCL_CLIENT_ID and WCL_CLIENT_SECRET in the environment.", file=sys.stderr)
         return 2
 
-    resp = requests.post(
-        TOKEN_URL,
-        data={"grant_type": "client_credentials"},
-        auth=(client_id, client_secret),
-        timeout=30,
-    )
-    if not resp.ok:
-        print(f"Token request failed: HTTP {resp.status_code}", file=sys.stderr)
-        return 1
-    token = resp.json().get("access_token")
-    if not token:
-        print("Token response had no access_token.", file=sys.stderr)
+    with open(os.path.join(ROOT, "config.yaml"), encoding="utf-8") as f:
+        guild_id = yaml.safe_load(f)["guild_id"]
+
+    try:
+        token = get_token(client_id, client_secret)
+        reports = fetch_reports(token, guild_id, limit=LIMIT)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
         return 1
 
-    resp = requests.post(
-        API_URL,
-        json={"query": QUERY, "variables": {"guildID": GUILD_ID}},
-        headers={"Authorization": f"Bearer {token}"},
-        timeout=30,
-    )
-    if not resp.ok:
-        print(f"API request failed: HTTP {resp.status_code}", file=sys.stderr)
-        return 1
-    body = resp.json()
-    if body.get("errors"):
-        for err in body["errors"]:
-            print(f"GraphQL error: {err.get('message')}", file=sys.stderr)
-        return 1
-
-    reports = body["data"]["reportData"]["reports"]["data"]
     for r in reports:
         tag = (r.get("guildTag") or {}).get("name")
-        print(f"{r['code']}  {r['title']!r}  guildTag={tag!r}")
+        print(f"{r.get('code')}  {r.get('title')!r}  guildTag={tag!r}")
     print(f"{len(reports)} report(s)")
     return 0
 

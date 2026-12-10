@@ -1,6 +1,6 @@
 """Warcraft Logs API client (OAuth client-credentials + GraphQL).
 
-Endpoints/query mirror scripts/probe.py and are unverified until the probe is run.
+Endpoints/query are unverified until scripts/probe.py (which uses this module) is run.
 Error messages never include the token or client secret.
 """
 import requests

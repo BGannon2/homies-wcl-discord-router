@@ -18,7 +18,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      # Check out the branch tip, not the SHA the event fired on: a queued run
+      # must load the state.json committed by the run before it.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
 
       - uses: actions/setup-python@v5
         with:
@@ -38,9 +42,20 @@ jobs:
           WEBHOOK_LIFE_IS_SWEAT: ${{ secrets.WEBHOOK_LIFE_IS_SWEAT }}
           WEBHOOK_UNSORTED: ${{ secrets.WEBHOOK_UNSORTED }}
 
+      # Runs even when the route step exits 1 (a failed post), so posts that
+      # did succeed are still recorded. Only this bot edits state.json.
       - name: Commit state
+        if: ${{ !cancelled() }}
         run: |
+          [ -f state.json ] || exit 0
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add state.json
-          git diff --cached --quiet || (git commit -m "chore: update state [skip ci]" && git push)
+          git diff --cached --quiet && exit 0
+          git commit -m "chore: update state [skip ci]"
+          for attempt in 1 2 3; do
+            git pull --rebase --autostash && git push && exit 0
+            echo "Push attempt $attempt failed; retrying"
+            sleep 5
+          done
+          exit 1
