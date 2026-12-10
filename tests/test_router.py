@@ -40,6 +40,23 @@ def test_unknown_tag_falls_through_to_title_then_catch_all():
     assert route(report, TEAMS, CATCH_ALL) == "unsorted"
 
 
+def test_title_match_requires_word_boundary():
+    report = {"title": "bonkers pug", "guildTag": None}
+    assert route(report, TEAMS, CATCH_ALL) == "unsorted"
+
+
+def test_title_match_word_boundary_case_insensitive():
+    assert route({"title": "BONK clear", "guildTag": None}, TEAMS, CATCH_ALL) == "bonk"
+    assert route({"title": "Life is Sweat night", "guildTag": None}, TEAMS, CATCH_ALL) == "life_is_sweat"
+    assert route({"title": "night of bonk", "guildTag": None}, TEAMS, CATCH_ALL) == "bonk"
+
+
+def test_title_match_team_name_regex_chars_escaped():
+    teams = [{"name": "A.B", "channel": "ab"}]
+    assert route({"title": "AxB run", "guildTag": None}, teams, CATCH_ALL) == "unsorted"
+    assert route({"title": "A.B run", "guildTag": None}, teams, CATCH_ALL) == "ab"
+
+
 def test_missing_fields_do_not_crash():
     assert route({}, TEAMS, CATCH_ALL) == "unsorted"
     assert route({"title": None, "guildTag": None}, TEAMS, CATCH_ALL) == "unsorted"
