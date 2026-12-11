@@ -1,24 +1,47 @@
 name: Temporary scheduler probe
-
-# Compare short and hourly GitHub schedule delivery on Dec 11–12 UTC.
-# This workflow only records its trigger and time. It uses no secrets.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '4-59/10 * 11,12 12 *'
-    - cron: '19 * 11,12 12 *'
-
 permissions: {}
-
 jobs:
-  record:
+  compare:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
-      - name: Record trigger and UTC time
+      - name: Compare public Warcraft Logs feeds without posting
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          CRON_EXPRESSION: ${{ github.event.schedule }}
+          WCL_CLIENT_ID: ${{ secrets.WCL_CLIENT_ID }}
+          WCL_CLIENT_SECRET: ${{ secrets.WCL_CLIENT_SECRET }}
         run: |
-          printf 'event=%s\ncron=%s\n' "$EVENT_NAME" "$CRON_EXPRESSION"
-          date -u '+utc=%Y-%m-%dT%H:%M:%SZ'
+          python - <<'PY'
+          import base64, json, os, urllib.request
+          base = 'https://forever.warcraftlogs.com'
+          def post(path, data, headers):
+              req = urllib.request.Request(base + path, data, headers)
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  return json.load(response)
+          try:
+              credential = os.environ['WCL_CLIENT_ID'] + ':' + os.environ['WCL_CLIENT_SECRET']
+              token = post('/oauth/token', b'grant_type=client_credentials',
+                           {'Authorization': 'Basic ' + base64.b64encode(credential.encode()).decode(),
+                            'Content-Type': 'application/x-www-form-urlencoded'})['access_token']
+              feeds = {'parent': 833961, 'bonk': 833980, 'bamboozled': 833981, 'life_is_sweat': 833962}
+              selections = [f'{name}: reports(guildID: {gid}, limit: 25) {{ data {{ code }} }}' for name, gid in feeds.items()]
+              selections += ['life_tag: reports(guildTagID: 77997, limit: 25) { data { code } }',
+                             'known: report(code: "ghCGcyxR2Ya79jLJ", allowUnlisted: false) { visibility guild { id } guildTag { name } }']
+              data = post('/api/v2/client', json.dumps({'query': '{ reportData { ' + ' '.join(selections) + ' } }'}).encode(),
+                          {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+              if data.get('errors'):
+                  raise RuntimeError('GraphQL rejected query')
+              public_reports = ['ghCGcyxR2Ya79jLJ', 'YDWprMfbRq6dL4gA', 'ZTcMRq3mrB48Wn7Q', '9VrdL768TxBX2NAg', 'PVh4Avr9RNyYZpHB']
+              results = data['data']['reportData']
+              for key in [*feeds, 'life_tag']:
+                  rows = results[key]['data']
+                  codes = {x['code'] for x in rows}
+                  print(key, 'total=', len(rows), 'known_missing_matches=', [i+1 for i,x in enumerate(public_reports) if x in codes])
+              example = results['known']
+              print('example_guild_id=', (example.get('guild') or {}).get('id'), 'visibility=', example.get('visibility'),
+                    'team_tag_match=', (example.get('guildTag') or {}).get('name') == 'Life is Sweat')
+          except Exception as exc:
+              print('Probe failed:', type(exc).__name__, 'status=', getattr(exc, 'code', 'n/a'))
+              raise SystemExit(1) from None
+          PY
