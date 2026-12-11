@@ -1,0 +1,24 @@
+name: Temporary scheduler probe
+
+# Compare short and hourly GitHub schedule delivery on Dec 11–12 UTC.
+# This workflow only records its trigger and time. It uses no secrets.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '4-59/10 * 11,12 12 *'
+    - cron: '19 * 11,12 12 *'
+
+permissions: {}
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Record trigger and UTC time
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CRON_EXPRESSION: ${{ github.event.schedule }}
+        run: |
+          printf 'event=%s\ncron=%s\n' "$EVENT_NAME" "$CRON_EXPRESSION"
+          date -u '+utc=%Y-%m-%dT%H:%M:%SZ'
