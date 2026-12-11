@@ -1,11 +1,14 @@
 guild_id: 833961
-# Order = match priority (first match wins)
+# Team feeds are separate from the parent; first team wins on duplicate IDs.
 teams:
   - name: BONK
     channel: bonk
+    guild_id: 833980
   - name: Bamboozled
     channel: bamboozled
+    guild_id: 833981
   - name: Life is Sweat
     channel: life_is_sweat
+    guild_id: 833962
 # Channel key c maps to env var WEBHOOK_<C upper>
 catch_all_channel: unsorted
