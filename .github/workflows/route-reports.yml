@@ -20,11 +20,11 @@ jobs:
     steps:
       # Check out the branch tip, not the SHA the event fired on: a queued run
       # must load the state.json committed by the run before it.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ github.ref_name }}
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
